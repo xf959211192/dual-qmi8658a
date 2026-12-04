@@ -1,0 +1,62 @@
+from binascii import crc_hqx
+import unittest
+
+from accel_protocol import Acceleration, PreviousFirmwareError, SensorStatus, parse_acceleration
+from protocol import LineReader
+
+PAYLOAD = b"QMA1,ABCDEF01,D,A,20,340000,21,-8192,8192,0"
+
+
+def frame(payload):
+    return b"$" + payload + b"*" + f"{crc_hqx(payload, 0xFFFF):04X}".encode()
+
+
+class AccelProtocolTests(unittest.TestCase):
+    def test_signed_values_and_units(self):
+        packet = parse_acceleration(frame(PAYLOAD))
+        self.assertIsInstance(packet, Acceleration)
+        self.assertEqual(packet.raw, (-8192, 8192, 0))
+        self.assertEqual(packet.axes_g, (-1, 1, 0))
+        self.assertEqual(packet.axes_ms2, (-9.80665, 9.80665, 0))
+        self.assertEqual((packet.sensor, packet.sequence, packet.time_us, packet.sensor_tick),
+                         ("A", 20, 340000, 21))
+
+    def test_tick_wrap_and_raw_limits(self):
+        last = parse_acceleration(frame(b"QMA1,ABCDEF01,D,B,1,100,16777215,-32768,32767,0"))
+        next_sample = parse_acceleration(frame(b"QMA1,ABCDEF01,D,B,2,200,0,0,0,0"))
+        self.assertEqual(last.sensor_tick, 0xFFFFFF)
+        self.assertEqual(next_sample.sensor_tick, 0)
+        self.assertEqual(last.raw[:2], (-32768, 32767))
+
+    def test_status_and_legacy(self):
+        packet = parse_acceleration(frame(b"QMA1,ABCDEF01,S,B,BAD_ID,FF"))
+        self.assertEqual(packet, SensorStatus("ABCDEF01", "B", "BAD_ID", 255))
+        with self.assertRaises(PreviousFirmwareError):
+            parse_acceleration(frame(b"QMI1,ABCDEF01,1,3,1,05,FF,1,0,1,0,1,1,0"))
+
+    def test_reject_malformed_frames(self):
+        bad_packets = (
+            frame(PAYLOAD).replace(b",-8192,", b",-8193,"),
+            frame(PAYLOAD.replace(b",-8192,", b",-32769,")),
+            frame(PAYLOAD.replace(b",340000,", b",+1,")),
+            frame(PAYLOAD.replace(b",D,A,", b",D,C,")),
+            frame(PAYLOAD.replace(b",20,", b",0,")),
+            frame(PAYLOAD.replace(b",21,", b",16777216,")),
+            frame(b"QMA1,ABCDEF01,S,A,OK,FF"),
+            frame(b"QMA1,ABCDEF01,S,A,BAD_ID,05"),
+        )
+        for packet in bad_packets:
+            with self.subTest(packet=packet), self.assertRaises(ValueError):
+                parse_acceleration(packet)
+
+    def test_serial_fragment_and_recovery(self):
+        packet = frame(PAYLOAD)
+        reader = LineReader()
+        self.assertEqual(list(reader.feed(packet[:20])), [])
+        self.assertEqual(list(reader.feed(packet[20:] + b"\n")), [packet])
+        self.assertEqual(list(reader.feed(b"x" * 400 + b"\n" + packet + b"\r\n")),
+                         [None, packet])
+
+
+if __name__ == "__main__":
+    unittest.main()

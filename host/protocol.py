@@ -1,4 +1,4 @@
-"""解析双 QMI8658A 实验的 QMI1 串口帧。"""
+"""解析 QMI1 串口帧，并提供两种固件共用的校验和分帧。"""
 
 from binascii import crc_hqx
 from dataclasses import dataclass
@@ -28,14 +28,18 @@ class Sample:
         return self.index + (20 if self.mode == 0 else 0)
 
 
-def parse(line):
+def checked_fields(line):
     match = re.fullmatch(rb"\$([!-~]+)\*([0-9A-F]{4})", line)
     if not match or len(line) > MAX_LINE:
         raise ValueError("帧格式错误")
     payload, checksum = match.groups()
     if crc_hqx(payload, 0xFFFF) != int(checksum, 16):
         raise ValueError("校验失败")
-    fields = payload.decode("ascii").split(",")
+    return payload.decode("ascii").split(",")
+
+
+def parse(line):
+    fields = checked_fields(line)
     if len(fields) != 14 or fields[0] != "QMI1":
         raise ValueError("版本或字段数错误")
     if not re.fullmatch(r"[0-9A-F]{8}", fields[1]) or any(
