@@ -67,6 +67,19 @@ class ConfigReadback:
                 f"REV={self.revision:02X}  RESET={self.reset_result:02X}")
 
 
+@dataclass(frozen=True, slots=True)
+class IdentityReadback:
+    boot: str
+    sensor: str
+    mode: int
+    ids: tuple[int, int, int]
+    revision: int
+
+    def details(self):
+        ids = " ".join(f"{value:02X}" for value in self.ids)
+        return f"Mode {self.mode}   ID={ids}  REV={self.revision:02X}"
+
+
 def unsigned(field, maximum):
     if not re.fullmatch(r"[0-9]{1,20}", field):
         raise ValueError("无符号字段格式错误")
@@ -101,6 +114,12 @@ def parse_acceleration(line):
             raise ValueError("序号必须从 1 开始")
         return Acceleration(boot, sensor, sequence, unsigned(time_us, 2**63 - 1),
                             unsigned(tick, 0xFFFFFF), tuple(map(signed_axis, xyz)))
+    if kind == "I" and len(values) == 5:
+        mode, *registers = values
+        if mode not in ("0", "3") or any(not re.fullmatch(r"[0-9A-F]{2}", val) for val in registers):
+            raise ValueError("身份诊断字段错误")
+        ids = tuple(int(val, 16) for val in registers[:3])
+        return IdentityReadback(boot, sensor, int(mode), ids, int(registers[3], 16))
     if kind == "C" and len(values) == 7:
         mode, *registers = values
         if mode not in ("0", "3") or any(not re.fullmatch(r"[0-9A-F]{2}", val) for val in registers):

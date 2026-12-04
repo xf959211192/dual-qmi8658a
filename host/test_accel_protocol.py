@@ -2,7 +2,7 @@ from binascii import crc_hqx
 import unittest
 
 from accel_protocol import (
-    Acceleration, ConfigReadback, PreviousFirmwareError, SensorStatus, parse_acceleration,
+    Acceleration, ConfigReadback, IdentityReadback, PreviousFirmwareError, SensorStatus, parse_acceleration,
 )
 from protocol import LineReader
 
@@ -35,6 +35,13 @@ class AccelProtocolTests(unittest.TestCase):
         self.assertEqual(packet, SensorStatus("ABCDEF01", "B", "BAD_ID", 255))
         with self.assertRaises(PreviousFirmwareError):
             parse_acceleration(frame(b"QMI1,ABCDEF01,1,3,1,05,FF,1,0,1,0,1,1,0"))
+
+    def test_identity_diagnostics_without_configuration(self):
+        packet = parse_acceleration(frame(b"QMA1,ABCDEF01,I,A,3,3E,3E,05,7C"))
+        self.assertEqual(packet, IdentityReadback("ABCDEF01", "A", 3, (0x3E, 0x3E, 0x05), 0x7C))
+        self.assertIn("ID=3E 3E 05", packet.details())
+        with self.assertRaises(ValueError):
+            parse_acceleration(frame(b"QMA1,ABCDEF01,I,A,1,3E,3E,05,7C"))
 
     def test_configuration_diagnostics(self):
         packet = parse_acceleration(frame(b"QMA1,ABCDEF01,C,A,0,7C,80,40,17,01,00"))

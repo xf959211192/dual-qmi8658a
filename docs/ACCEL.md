@@ -1,6 +1,6 @@
 # 双 QMI8658A 三轴加速度采集与烧录
 
-加速度采集版 v1.1.1 读取两颗传感器各自的 X、Y、Z 三轴加速度。每路设为 **±4 g、标称 62.5 Hz**，优先使用 SPI Mode 0，配置无法通过回读时自动尝试 Mode 3。两颗芯片独立采样，两路读数可以通过板端时间戳对齐到近似时间，相同序号不代表同一时刻。
+加速度采集版 v1.1.2 读取两颗传感器各自的 X、Y、Z 三轴加速度。每路设为 **±4 g、标称 62.5 Hz**，沿用 WHO_AM_I 通信实验版的 SPI 时序，默认先试 Mode 3，验证失败时尝试 Mode 0。两颗芯片独立采样，两路读数可以通过板端时间戳对齐到近似时间，相同序号不代表同一时刻。
 
 ## 接线
 
@@ -19,14 +19,14 @@
 
 ### 直接写入完整镜像
 
-从 [v1.1.1 Release](https://github.com/xf959211192/dual-qmi8658a/releases/tag/v1.1.1) 下载 `DualQMI8658AAccel-v1.1.1-XIAO-ESP32S3-full.bin`。完整镜像包含引导程序、分区表、启动数据和应用程序，烧录起始地址为 **0x0**，会覆盖相应的闪存区域。
+从 [v1.1.2 Release](https://github.com/xf959211192/dual-qmi8658a/releases/tag/v1.1.2) 下载 `DualQMI8658AAccel-v1.1.2-XIAO-ESP32S3-full.bin`。完整镜像包含引导程序、分区表、启动数据和应用程序，烧录起始地址为 **0x0**，会覆盖相应的闪存区域。
 
 关闭上位机和串口监视器。用 USB 数据线连接 XIAO ESP32S3，确认设备管理器中的 COM 号。进入下载目录，在 PowerShell 执行以下命令，将 `COM7` 换成实际端口。
 
 ```powershell
 py -m venv ".flash-tools"
 & ".flash-tools/Scripts/python.exe" -m pip install "esptool==4.11.0"
-& ".flash-tools/Scripts/python.exe" -m esptool --chip esp32s3 --port COM7 --baud 115200 write_flash 0x0 "DualQMI8658AAccel-v1.1.1-XIAO-ESP32S3-full.bin"
+& ".flash-tools/Scripts/python.exe" -m esptool --chip esp32s3 --port COM7 --baud 115200 write_flash 0x0 "DualQMI8658AAccel-v1.1.2-XIAO-ESP32S3-full.bin"
 ```
 
 如果无法连接，按住 BOOT，按一下 RESET，再松开 BOOT，确认 COM 号后重试。烧录结束后按一下 RESET 启动新程序。Windows 可能会重新分配 COM 端口。
@@ -47,9 +47,9 @@ py -m venv ".flash-tools"
 
 串口显示接收正常且芯片 ID 为 0x05，表示开发板与上位机能够通信，固件也能读出传感器的身份寄存器。加速度读数仍要求配置能写入并回读。
 
-新版固件上电时软复位，等待芯片完成初始化，再逐项写入、回读配置。主界面显示尝试过的 SPI 模式及 CTRL1、CTRL2、CTRL7 的实测值。若仍显示“寄存器配置失败”，点击 **复制诊断**，将两路内容一并发回。
+新版固件上电后不主动发送软复位，先等待芯片初始化。每种模式连续三次读到 0x05 后，才写入并逐项回读配置。主界面会显示每种模式的 ID 或配置值。若仍显示“芯片 ID 异常”或“寄存器配置失败”，点击 **复制诊断**，将两路内容一并发回。
 
-正常配置要求 CTRL1 的 `0xE1` 位掩码结果为 `0x40`，CTRL2 为 `0x17`，CTRL7 的 `0xA3` 位掩码结果为 `0x01`，FIFO 控制寄存器的 `0x83` 位掩码结果为 `0x00`。诊断中的 REV 是芯片版本，RESET 是启动后读取的复位结果，QMI8658A 手册给出的复位成功值为 0x80。
+正常配置要求 CTRL1 的 `0xE1` 位掩码结果为 `0x40`，CTRL2 为 `0x17`，CTRL7 的 `0xA3` 位掩码结果为 `0x01`，FIFO 控制寄存器的 `0x83` 位掩码结果为 `0x00`。诊断中的 REV 是芯片版本，RESET 是配置前读到的 0x4D 寄存器值，芯片上电复位后通常为 0x80，后续配置可能覆盖它。
 
 ### 怎么判断读数正常
 
@@ -59,7 +59,7 @@ py -m venv ".flash-tools"
 
 ## 固件如何读取加速度
 
-- 上电时检查 `WHO_AM_I`（0x00）是否读回 0x05，发送软复位命令后等待 20 毫秒。向 `CTRL1`（0x02）写入 0x40，保持四线 SPI、启用地址递增并选用小端。向 `CTRL2`（0x03）写入 0x17，选用 ±4 g、62.5 Hz。向 `CTRL7`（0x08）写入 0x01，只启用加速度计。
+- 上电后等待 100 毫秒，连续检查 `WHO_AM_I`（0x00）读回 0x05，再写入配置。向 `CTRL1`（0x02）写入 0x40，保持四线 SPI、启用地址递增并选用小端。向 `CTRL2`（0x03）写入 0x17，选用 ±4 g、62.5 Hz。向 `CTRL7`（0x08）写入 0x01，只启用加速度计。
 - 等待 `STATUS0`（0x2E）的加速度新数据位。一次 SPI 突发读取包含芯片样本计数器及 0x35 至 0x3A 的 XYZ 字节。再次读取样本计数器，若两次不一致就丢弃该读数，以避免样本正在更新时混入相邻数据。
 - XYZ 各由两个字节组成，按小端 16 位有符号数解码。**g = 原始值 / 8192**，**m/s² = g × 9.80665**。例如 +8192 对应约 +1 g，−8192 对应约 −1 g。
 - `board_time_us` 是 ESP32S3 自启动以来的微秒数，记录在读取三轴数据后。`sensor_tick` 是每颗 QMI8658A 自己的 24 位输出计数器，可回绕。
@@ -74,11 +74,13 @@ py -m venv ".flash-tools"
 ```text
 $QMA1,boot,D,sensor,sequence,board_time_us,sensor_tick,x_raw,y_raw,z_raw*CRC
 $QMA1,boot,S,sensor,state,id*CRC
+$QMA1,boot,I,sensor,mode,id1,id2,id3,revision*CRC
 $QMA1,boot,C,sensor,mode,revision,reset,ctrl1,ctrl2,ctrl7,fifo*CRC
 ```
 
 - `boot` 是 8 位大写十六进制开机会话号。`sensor` 是 A 或 B。`sequence` 自每次开发板启动后按路从 1 递增。三个原始轴的十进制范围是 −32768 至 32767。
 - `state` 为 `OK`、`BAD_ID`、`CONFIG` 或 `NO_DATA`。`id` 为 2 位大写十六进制。
+- `I` 是写入前的身份诊断，记录当前模式三次 ID 及芯片版本。ID 和版本均为大写十六进制；即使所有读数都异常，也会发送相应的记录。
 - `C` 是配置回读诊断，`mode` 为十进制的 0 或 3，后六项均为 2 位大写十六进制。每次配置尝试后发送。已配置的通道也会周期性重发成功配置时的读回值。
 - CSV 保留电脑接收时间、会话、传感器、两个计数、板端时间、XYZ 原始值和两套物理单位。电脑接收时间用于参考。计算相邻数据时间差请使用同一会话的 `board_time_us`。
 

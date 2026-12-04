@@ -11,7 +11,8 @@ import serial
 from serial.tools import list_ports
 
 from accel_protocol import (
-    ODR_HZ, RANGE_G, SENSOR_STATES, Acceleration, ConfigReadback, PreviousFirmwareError,
+    ODR_HZ, RANGE_G, SENSOR_STATES, Acceleration, ConfigReadback, IdentityReadback,
+    PreviousFirmwareError,
     parse_acceleration,
 )
 from protocol import LineReader
@@ -50,6 +51,7 @@ class Channel:
         self.missing = 0
         self.status = None
         self.configurations = {}
+        self.identities = {}
         self.health.set("等待数据")
         self.register_values.set("等待寄存器回读")
         for value in self.axes:
@@ -69,9 +71,17 @@ class Channel:
 
     def update_configuration(self, readback):
         self.configurations[readback.mode] = readback
-        self.register_values.set("\n".join(
-            readout.summary() for _, readout in sorted(self.configurations.items())
-        ))
+        self.update_readbacks()
+
+    def update_readbacks(self):
+        modes = sorted(self.identities.keys() | self.configurations.keys())
+        lines = []
+        for mode in modes:
+            if mode in self.configurations:
+                lines.append(self.configurations[mode].summary())
+            elif mode in self.identities:
+                lines.append(self.identities[mode].details())
+        self.register_values.set("\n".join(lines))
 
     def render(self, now, chart_end, connected):
         fresh = bool(connected and self.last and now - self.received_at < 0.7)
@@ -237,12 +247,13 @@ class AccelApp:
         self.connection.set(reason)
 
     def copy_diagnostics(self):
-        lines = [f"双 QMI8658A v1.1.1 · {self.connection.get()}"]
+        lines = [f"双 QMI8658A v1.1.2 · {self.connection.get()}"]
         for name, channel in self.channels.items():
             lines.append(f"传感器 {name} · {channel.health.get()}")
+            lines.extend(value.details() for _, value in sorted(channel.identities.items()))
             lines.extend(value.details() for _, value in sorted(channel.configurations.items()))
-            if not channel.configurations:
-                lines.append("暂无配置回读帧")
+            if not channel.identities and not channel.configurations:
+                lines.append("暂无身份和配置回读帧")
         self.root.clipboard_clear()
         self.root.clipboard_append("\n".join(lines))
         self.copy_button.configure(text="已复制")
@@ -322,6 +333,9 @@ class AccelApp:
                 self.last_board_us = packet.time_us
                 self.last_board_receive = now
             self.record(packet)
+        elif isinstance(packet, IdentityReadback):
+            channel.identities[packet.mode] = packet
+            channel.update_readbacks()
         elif isinstance(packet, ConfigReadback):
             channel.update_configuration(packet)
         else:

@@ -1,8 +1,8 @@
 # 双 QMI8658A 三轴加速度采集
 
-同一块 XIAO ESP32S3 通过独立片选和 MISO 读取两颗 QMI8658A。v1.1.1 提供加速度固件和 Windows 上位机，分别显示每颗芯片的 XYZ 和最近 5 秒的曲线，可记录 CSV。两路均采用 ±4 g 量程，标称采样率 62.5 Hz。
+同一块 XIAO ESP32S3 通过独立片选和 MISO 读取两颗 QMI8658A。v1.1.2 提供加速度固件和 Windows 上位机，分别显示每颗芯片的 XYZ 和最近 5 秒的曲线，可记录 CSV。两路均采用 ±4 g 量程，标称采样率 62.5 Hz。
 
-- [下载 v1.1.1](https://github.com/xf959211192/dual-qmi8658a/releases/tag/v1.1.1)
+- [下载 v1.1.2](https://github.com/xf959211192/dual-qmi8658a/releases/tag/v1.1.2)
 - [接线、加速度读取原理和烧录步骤](docs/ACCEL.md)
 - [加速度 Arduino 源码](firmware/DualQMI8658AAccel/DualQMI8658AAccel.ino)
 - 上位机源码入口为 [accel_app.py](host/accel_app.py)，运行方法见烧录文档。
