@@ -1,7 +1,9 @@
 from binascii import crc_hqx
 import unittest
 
-from accel_protocol import Acceleration, PreviousFirmwareError, SensorStatus, parse_acceleration
+from accel_protocol import (
+    Acceleration, ConfigReadback, PreviousFirmwareError, SensorStatus, parse_acceleration,
+)
 from protocol import LineReader
 
 PAYLOAD = b"QMA1,ABCDEF01,D,A,20,340000,21,-8192,8192,0"
@@ -33,6 +35,15 @@ class AccelProtocolTests(unittest.TestCase):
         self.assertEqual(packet, SensorStatus("ABCDEF01", "B", "BAD_ID", 255))
         with self.assertRaises(PreviousFirmwareError):
             parse_acceleration(frame(b"QMI1,ABCDEF01,1,3,1,05,FF,1,0,1,0,1,1,0"))
+
+    def test_configuration_diagnostics(self):
+        packet = parse_acceleration(frame(b"QMA1,ABCDEF01,C,A,0,7C,80,40,17,01,00"))
+        self.assertEqual(packet, ConfigReadback("ABCDEF01", "A", 0, 0x7C, 0x80, 0x40, 0x17, 1, 0))
+        self.assertIn("CTRL1=40  CTRL2=17  CTRL7=01", packet.summary())
+        self.assertIn("REV=7C  RESET=80", packet.details())
+        for suffix in (b"1,7C,80,40,17,01,00", b"3,7C,80,400,17,01,00", b"3,7C,80,40,17,01"):
+            with self.subTest(suffix=suffix), self.assertRaises(ValueError):
+                parse_acceleration(frame(b"QMA1,ABCDEF01,C,A," + suffix))
 
     def test_reject_malformed_frames(self):
         bad_packets = (

@@ -47,6 +47,26 @@ class SensorStatus:
     device_id: int
 
 
+@dataclass(frozen=True, slots=True)
+class ConfigReadback:
+    boot: str
+    sensor: str
+    mode: int
+    revision: int
+    reset_result: int
+    ctrl1: int
+    ctrl2: int
+    ctrl7: int
+    fifo: int
+
+    def summary(self):
+        return f"Mode {self.mode}   CTRL1={self.ctrl1:02X}  CTRL2={self.ctrl2:02X}  CTRL7={self.ctrl7:02X}"
+
+    def details(self):
+        return (f"{self.summary()}  FIFO={self.fifo:02X}  "
+                f"REV={self.revision:02X}  RESET={self.reset_result:02X}")
+
+
 def unsigned(field, maximum):
     if not re.fullmatch(r"[0-9]{1,20}", field):
         raise ValueError("无符号字段格式错误")
@@ -81,6 +101,11 @@ def parse_acceleration(line):
             raise ValueError("序号必须从 1 开始")
         return Acceleration(boot, sensor, sequence, unsigned(time_us, 2**63 - 1),
                             unsigned(tick, 0xFFFFFF), tuple(map(signed_axis, xyz)))
+    if kind == "C" and len(values) == 7:
+        mode, *registers = values
+        if mode not in ("0", "3") or any(not re.fullmatch(r"[0-9A-F]{2}", val) for val in registers):
+            raise ValueError("配置诊断字段错误")
+        return ConfigReadback(boot, sensor, int(mode), *(int(val, 16) for val in registers))
     if kind == "S" and len(values) == 2:
         state, device_hex = values
         if state not in SENSOR_STATES or not re.fullmatch(r"[0-9A-F]{2}", device_hex):

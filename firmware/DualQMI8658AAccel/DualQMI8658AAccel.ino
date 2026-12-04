@@ -11,9 +11,17 @@ constexpr uint8_t kMosi = D10;
 constexpr unsigned kHalfPeriodUs = 5;
 constexpr uint32_t kProbeMs = 1000;
 constexpr uint32_t kStallMs = 300;
+constexpr uint32_t kSettleMs = 64;
+constexpr uint8_t kExpectedCtrl1Mask = 0xE1;
+constexpr uint8_t kExpectedCtrl7Mask = 0xA3;
+constexpr uint8_t kFifoModeMask = 0x83;
 
 constexpr uint8_t kWhoAmI = 0x00;
 constexpr uint8_t kExpectedId = 0x05;
+constexpr uint8_t kRevision = 0x01;
+constexpr uint8_t kResetResult = 0x4D;
+constexpr uint8_t kReset = 0x60;
+constexpr uint8_t kResetCommand = 0xB0;
 constexpr uint8_t kCtrl1 = 0x02;
 constexpr uint8_t kCtrl2 = 0x03;
 constexpr uint8_t kCtrl5 = 0x06;
@@ -31,6 +39,13 @@ struct Sensor {
   uint8_t miso;
   uint8_t cs;
   uint8_t id = 0;
+  uint8_t mode = 0;
+  uint8_t revision = 0;
+  uint8_t resetResult = 0xFF;
+  uint8_t ctrl1 = 0;
+  uint8_t ctrl2 = 0;
+  uint8_t ctrl7 = 0;
+  uint8_t fifo = 0;
   const char* state = "NO_DATA";
   bool configured = false;
   uint32_t nextProbe = 0;
@@ -45,6 +60,9 @@ void readRegisters(const Sensor& sensor, uint8_t address, uint8_t* bytes, size_t
 uint8_t readRegister(const Sensor& sensor, uint8_t address);
 void writeRegister(const Sensor& sensor, uint8_t address, uint8_t value);
 bool configureSensor(Sensor& sensor);
+void probeSensor(Sensor& sensor);
+void reportConfiguration(const Sensor& sensor);
+void selectSensor(const Sensor& sensor);
 void reportState(const Sensor& sensor);
 void readAcceleration(Sensor& sensor, uint32_t now);
 void serviceSensor(Sensor& sensor, uint32_t now);
@@ -52,26 +70,34 @@ void serviceSensor(Sensor& sensor, uint32_t now);
 Sensor sensors[] = {{'A', D1, D0}, {'B', D3, D2}};
 uint32_t bootId;
 
-uint8_t transferByte(uint8_t value, uint8_t miso) {
+uint8_t transferByte(uint8_t value, uint8_t miso, uint8_t mode) {
   uint8_t result = 0;
   for (int bit = 7; bit >= 0; --bit) {
-    // Mode 3 空闲为高，下降沿后更新 MOSI，上升沿后读取 MISO。
-    digitalWrite(kClock, LOW);
+    if (mode == 3) digitalWrite(kClock, LOW);
     digitalWrite(kMosi, (value >> bit) & 1);
     delayMicroseconds(kHalfPeriodUs);
     digitalWrite(kClock, HIGH);
-    result = (result << 1) | digitalRead(miso);
+    // 两种模式都在上升沿后的高电平阶段采样。
     delayMicroseconds(kHalfPeriodUs);
+    result = (result << 1) | digitalRead(miso);
+    if (mode == 0) digitalWrite(kClock, LOW);
   }
   return result;
 }
 
-void readRegisters(const Sensor& sensor, uint8_t address, uint8_t* bytes, size_t count) {
+void selectSensor(const Sensor& sensor) {
+  // 在两颗芯片均未选中时切换共享时钟的空闲电平。
+  digitalWrite(kClock, sensor.mode == 3 ? HIGH : LOW);
+  delayMicroseconds(kHalfPeriodUs);
   digitalWrite(sensor.cs, LOW);
   delayMicroseconds(kHalfPeriodUs);
-  transferByte(address | 0x80, sensor.miso);
+}
+
+void readRegisters(const Sensor& sensor, uint8_t address, uint8_t* bytes, size_t count) {
+  selectSensor(sensor);
+  transferByte(address | 0x80, sensor.miso, sensor.mode);
   for (size_t index = 0; index < count; ++index) {
-    bytes[index] = transferByte(0, sensor.miso);
+    bytes[index] = transferByte(0, sensor.miso, sensor.mode);
   }
   digitalWrite(sensor.cs, HIGH);
   delayMicroseconds(kHalfPeriodUs);
@@ -84,24 +110,54 @@ uint8_t readRegister(const Sensor& sensor, uint8_t address) {
 }
 
 void writeRegister(const Sensor& sensor, uint8_t address, uint8_t value) {
-  digitalWrite(sensor.cs, LOW);
-  delayMicroseconds(kHalfPeriodUs);
-  transferByte(address, sensor.miso);
-  transferByte(value, sensor.miso);
+  selectSensor(sensor);
+  transferByte(address & 0x7F, sensor.miso, sensor.mode);
+  transferByte(value, sensor.miso, sensor.mode);
   digitalWrite(sensor.cs, HIGH);
   delayMicroseconds(kHalfPeriodUs);
 }
 
 bool configureSensor(Sensor& sensor) {
+  sensor.revision = readRegister(sensor, kRevision);
   writeRegister(sensor, kCtrl7, 0);
+  delay(1);
   writeRegister(sensor, kCtrl1, kSerialConfig);
   writeRegister(sensor, kCtrl2, kAccelConfig);
   writeRegister(sensor, kCtrl5, 0);      // 保持芯片默认滤波路径。
   writeRegister(sensor, kFifoCtrl, 0);  // 旁路 FIFO，读取输出寄存器。
   writeRegister(sensor, kCtrl7, kAccelEnable);
-  return readRegister(sensor, kCtrl1) == kSerialConfig &&
-         readRegister(sensor, kCtrl2) == kAccelConfig &&
-         readRegister(sensor, kCtrl7) == kAccelEnable;
+  delay(2);
+  // 逐项回读，失败时也报告全部实测值。
+  sensor.ctrl1 = readRegister(sensor, kCtrl1);
+  sensor.ctrl2 = readRegister(sensor, kCtrl2);
+  sensor.ctrl7 = readRegister(sensor, kCtrl7);
+  sensor.fifo = readRegister(sensor, kFifoCtrl);
+  return (sensor.ctrl1 & kExpectedCtrl1Mask) == kSerialConfig &&
+         sensor.ctrl2 == kAccelConfig &&
+         (sensor.ctrl7 & kExpectedCtrl7Mask) == kAccelEnable &&
+         (sensor.fifo & kFifoModeMask) == 0;
+}
+
+void probeSensor(Sensor& sensor) {
+  const uint8_t modes[] = {sensor.mode, static_cast<uint8_t>(sensor.mode == 0 ? 3 : 0)};
+  bool identified = false;
+  for (uint8_t mode : modes) {
+    sensor.mode = mode;
+    sensor.id = readRegister(sensor, kWhoAmI);
+    if (sensor.id != kExpectedId) continue;
+    identified = true;
+    const bool valid = configureSensor(sensor);
+    reportConfiguration(sensor);
+    if (valid) {
+      sensor.configured = true;
+      sensor.lastTick = UINT32_MAX;
+      sensor.lastDataMs = millis();
+      sensor.state = "NO_DATA";
+      return;
+    }
+  }
+  sensor.state = identified ? "CONFIG" : "BAD_ID";
+  if (identified) sensor.id = kExpectedId;
 }
 
 uint16_t crc16(const char* text) {
@@ -131,6 +187,16 @@ void reportState(const Sensor& sensor) {
   snprintf(payload, sizeof(payload), "QMA1,%08lX,S,%c,%s,%02X",
            static_cast<unsigned long>(bootId), sensor.name, sensor.state,
            static_cast<unsigned>(sensor.id));
+  sendFrame(payload);
+}
+
+void reportConfiguration(const Sensor& sensor) {
+  char payload[70];
+  snprintf(payload, sizeof(payload), "QMA1,%08lX,C,%c,%u,%02X,%02X,%02X,%02X,%02X,%02X",
+           static_cast<unsigned long>(bootId), sensor.name, static_cast<unsigned>(sensor.mode),
+           static_cast<unsigned>(sensor.revision), static_cast<unsigned>(sensor.resetResult),
+           static_cast<unsigned>(sensor.ctrl1), static_cast<unsigned>(sensor.ctrl2),
+           static_cast<unsigned>(sensor.ctrl7), static_cast<unsigned>(sensor.fifo));
   sendFrame(payload);
 }
 
@@ -177,19 +243,17 @@ void readAcceleration(Sensor& sensor, uint32_t now) {
 void serviceSensor(Sensor& sensor, uint32_t now) {
   if (static_cast<int32_t>(now - sensor.nextProbe) >= 0) {
     sensor.nextProbe = now + kProbeMs;
-    sensor.id = readRegister(sensor, kWhoAmI);
-    if (sensor.id != kExpectedId) {
-      sensor.configured = false;
-      sensor.state = "BAD_ID";
-    } else if (!sensor.configured) {
-      sensor.configured = configureSensor(sensor);
-      sensor.lastTick = UINT32_MAX;
-      sensor.lastDataMs = now;
-      sensor.state = sensor.configured ? "NO_DATA" : "CONFIG";
+    if (sensor.configured) {
+      sensor.id = readRegister(sensor, kWhoAmI);
+      sensor.configured = sensor.id == kExpectedId;
+      if (sensor.configured) reportConfiguration(sensor);
     }
+    if (!sensor.configured) probeSensor(sensor);
     reportState(sensor);
+    now = millis();
   }
   if (!sensor.configured) return;
+  if (sensor.lastTick == UINT32_MAX && now - sensor.lastDataMs < kSettleMs) return;
   readAcceleration(sensor, now);
   if (now - sensor.lastDataMs >= kStallMs) {
     sensor.configured = false;
@@ -205,12 +269,23 @@ void setup() {
     pinMode(sensor.miso, INPUT_PULLUP);
   }
   pinMode(kClock, OUTPUT);
-  digitalWrite(kClock, HIGH);
+  digitalWrite(kClock, LOW);
   pinMode(kMosi, OUTPUT);
   Serial.begin(115200);
   Serial.setTxTimeoutMs(2);  // 限制主机接收停顿对采样的影响。
   bootId = esp_random();
   delay(100);
+  for (Sensor& sensor : sensors) {
+    if (readRegister(sensor, kWhoAmI) != kExpectedId) sensor.mode = 3;
+    if (readRegister(sensor, kWhoAmI) == kExpectedId) {
+      writeRegister(sensor, kReset, kResetCommand);
+    }
+  }
+  // 复位后至少等待 15 ms 再访问传感器。
+  delay(20);
+  for (Sensor& sensor : sensors) {
+    sensor.resetResult = readRegister(sensor, kResetResult);
+  }
 }
 
 void loop() {

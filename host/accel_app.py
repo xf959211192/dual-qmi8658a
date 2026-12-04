@@ -11,7 +11,8 @@ import serial
 from serial.tools import list_ports
 
 from accel_protocol import (
-    ODR_HZ, RANGE_G, SENSOR_STATES, Acceleration, PreviousFirmwareError, parse_acceleration,
+    ODR_HZ, RANGE_G, SENSOR_STATES, Acceleration, ConfigReadback, PreviousFirmwareError,
+    parse_acceleration,
 )
 from protocol import LineReader
 
@@ -29,8 +30,10 @@ class Channel:
         panel = ttk.LabelFrame(parent, text=f"传感器 {name}", padding=10)
         panel.pack(side="left", fill="both", expand=True, padx=4)
         self.health = tk.StringVar()
+        self.register_values = tk.StringVar()
         self.axes = [tk.StringVar() for _ in COLORS]
-        ttk.Label(panel, textvariable=self.health).pack(anchor="w", pady=(0, 6))
+        ttk.Label(panel, textvariable=self.health).pack(anchor="w", pady=(0, 3))
+        ttk.Label(panel, textvariable=self.register_values).pack(anchor="w", pady=(0, 6))
         for axis, color, value in zip("XYZ", COLORS, self.axes):
             row = ttk.Frame(panel)
             row.pack(fill="x", pady=2)
@@ -46,7 +49,9 @@ class Channel:
         self.received_at = 0.0
         self.missing = 0
         self.status = None
+        self.configurations = {}
         self.health.set("等待数据")
+        self.register_values.set("等待寄存器回读")
         for value in self.axes:
             value.set("—")
 
@@ -61,6 +66,12 @@ class Channel:
             self.status = None
         self.history.append((sample, sample.axes_g))
         return True
+
+    def update_configuration(self, readback):
+        self.configurations[readback.mode] = readback
+        self.register_values.set("\n".join(
+            readout.summary() for _, readout in sorted(self.configurations.items())
+        ))
 
     def render(self, now, chart_end, connected):
         fresh = bool(connected and self.last and now - self.received_at < 0.7)
@@ -158,6 +169,9 @@ class AccelApp:
         self.record_button = ttk.Button(bar, text="开始记录 CSV", command=self.toggle_record,
                                         state="disabled")
         self.record_button.pack(side="left")
+        self.copy_button = ttk.Button(bar, text="复制诊断", command=self.copy_diagnostics)
+        self.copy_button.pack(side="left", padx=6)
+        self.copy_feedback = None
         ttk.Label(panel, textvariable=self.connection).pack(anchor="w")
         ttk.Label(panel, textvariable=self.record_state).pack(anchor="w", pady=(0, 5))
         charts = ttk.Frame(panel)
@@ -221,6 +235,24 @@ class AccelApp:
         self.connect_button.configure(text="连接")
         self.record_button.configure(state="disabled")
         self.connection.set(reason)
+
+    def copy_diagnostics(self):
+        lines = [f"双 QMI8658A v1.1.1 · {self.connection.get()}"]
+        for name, channel in self.channels.items():
+            lines.append(f"传感器 {name} · {channel.health.get()}")
+            lines.extend(value.details() for _, value in sorted(channel.configurations.items()))
+            if not channel.configurations:
+                lines.append("暂无配置回读帧")
+        self.root.clipboard_clear()
+        self.root.clipboard_append("\n".join(lines))
+        self.copy_button.configure(text="已复制")
+        if self.copy_feedback is not None:
+            self.root.after_cancel(self.copy_feedback)
+        self.copy_feedback = self.root.after(1600, self.reset_copy_button)
+
+    def reset_copy_button(self):
+        self.copy_feedback = None
+        self.copy_button.configure(text="复制诊断")
 
     def toggle_record(self):
         if self.csv_file is not None:
@@ -290,6 +322,8 @@ class AccelApp:
                 self.last_board_us = packet.time_us
                 self.last_board_receive = now
             self.record(packet)
+        elif isinstance(packet, ConfigReadback):
+            channel.update_configuration(packet)
         else:
             channel.status = packet
         self.last_valid = now
@@ -329,7 +363,7 @@ class AccelApp:
             elif self.boot is None:
                 message = "等待加速度固件"
             else:
-                message = "接收正常"
+                message = "串口接收正常"
             self.connection.set(f"{self.port.port} · {message} · 异常帧 {self.invalid_frames}")
         if self.csv_file is not None and now >= self.csv_next_flush:
             self.csv_next_flush = now + 1
