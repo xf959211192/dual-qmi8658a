@@ -1,40 +1,46 @@
-# 双 QMI8658A 六轴采集 v1.2.0
+# 双 QMI8658A 六轴采集 v1.2.1 开发说明
 
 每颗 QMI8658A 输出独立时间戳、三轴加速度（g）和三轴角速度（°/s）。Windows 上位机支持双路或单路采集、选择固件上报的采样率、显示 USB 校验和缺包统计，并可保存 CSV。
 
-## 接线与上位机
-
-开发板使用 Seeed XIAO ESP32-S3。A 路 CS 接 D0，MISO 接 D1。B 路 CS 接 D2，MISO 接 D3。两颗传感器共用 SCK D7、MOSI D10、3.3 V 和 GND。
-
-在 [GitHub Release](https://github.com/xf959211192/dual-qmi8658a/releases/tag/v1.2.0) 下载 `DualQMI8658A-CRC-stop-fixed.exe`，打开后选择实际 COM 口并连接。首次验证可以选择「双路 A+B」「56.05 Hz」和「标准逐读」。需要录制时，在开始采集前选择 CSV 路径。「清除 CSV」取消当前选定的保存路径。「清空日志」清除界面的串口文本，保留末轮统计。
+接线、使用发行包烧录以及操作上位机见[项目 README](../README.md)。本页用于从源码重建和调试。
 
 ## 编译与烧录
 
 - [Arduino 源码](../firmware/DualQMI8658AMinimalSlowProbe/DualQMI8658AMinimalSlowProbe.ino)。在 Arduino IDE 选择 XIAO ESP32-S3，启用 USB CDC On Boot，上传前关闭占用 COM 口的程序。
-- [PlatformIO 配置](../firmware/DualQMI8658AMinimalSlowProbe/platformio.ini)。在仓库根目录运行以下命令进行构建或上传。
+- [PlatformIO 配置](../firmware/DualQMI8658AMinimalSlowProbe/platformio.ini)固定 Espressif32 平台 6.10.0，使用 Arduino ESP32 2.0.17。发布时使用 PlatformIO Core 6.1.18。在仓库或源码包根目录执行以下命令。仅编译时执行到第一个 `run` 即可。上传端口请按实际 COM 号修改。
 
 ```powershell
-pio run -d "firmware/DualQMI8658AMinimalSlowProbe"
-pio run -d "firmware/DualQMI8658AMinimalSlowProbe" -t upload --upload-port COM5
+py -m venv ".venv"
+& ".venv/Scripts/python.exe" -m pip install "platformio==6.1.18" "esptool==4.5.1"
+& ".venv/Scripts/pio.exe" run -d "firmware/DualQMI8658AMinimalSlowProbe"
+& ".venv/Scripts/pio.exe" run -d "firmware/DualQMI8658AMinimalSlowProbe" -t upload --upload-port COM5
 ```
 
-也可下载 Release 中的 `full-stop.bin`，核对配套的 `SHA256SUMS.txt`，用 esptool 4.5.1 烧录。烧录端口按设备管理器实际显示替换。
+发布使用 DIO、80 MHz、8 MB。编译完成后可合并为同布局的镜像。若设置过自定义 `PLATFORMIO_CORE_DIR`，将下面 `$pioPackages` 改为该目录下的 `packages`。
 
 ```powershell
-python -m esptool --chip esp32s3 --port COM5 --baud 460800 write_flash 0x0 "full-stop.bin"
+$buildDir = "firmware/DualQMI8658AMinimalSlowProbe/.pio/build/xiao_esp32s3"
+$pioPackages = "$env:USERPROFILE/.platformio/packages"
+$bootApp = "$pioPackages/framework-arduinoespressif32/tools/partitions/boot_app0.bin"
+& ".venv/Scripts/python.exe" -m esptool --chip esp32s3 merge_bin -o "full-stop.bin" `
+    --flash_mode dio --flash_freq 80m --flash_size 8MB `
+    0x0 "$buildDir/bootloader.bin" 0x8000 "$buildDir/partitions.bin" `
+    0xE000 "$bootApp" 0x10000 "$buildDir/firmware.bin"
 ```
 
 Release 的 `full-stop.bin` 由 bootloader、分区表、boot_app0 和应用程序分别在 `0x0`、`0x8000`、`0xE000`、`0x10000` 合并而成。PlatformIO 生成的 `firmware.bin` 是应用程序镜像，写入地址为 `0x10000`。
 
 ## 从源码运行 Windows 上位机
 
-需要 Python 3.10 或更新版本、Tkinter 和 pyserial。在仓库根目录运行以下命令。构建 EXE 另需在项目的 Python 环境中安装 PyInstaller。
+需要 Windows x64 Python 3.10 或更新版本、Tkinter 和 pyserial。发布的 EXE 使用 Windows x64 Python 3.13 和 PyInstaller 6.15.0 构建。在仓库或源码包根目录运行以下命令。若前面已建 `.venv`，可跳过第一行。最后两行只在需要打包 EXE 时执行，产物位于 `dist/`。
 
 ```powershell
-python -m pip install -r "host/requirements.txt"
-python -m host.minimal_crc_app
-python -m unittest discover -s "host" -p "test_*.py"
-python -m PyInstaller --onefile --windowed --name "DualQMI8658A-CRC-stop-fixed" --paths "." "host/minimal_crc_app.py"
+py -m venv ".venv"
+& ".venv/Scripts/python.exe" -m pip install -r "host/requirements.txt"
+& ".venv/Scripts/python.exe" -m host.minimal_crc_app
+& ".venv/Scripts/python.exe" -m unittest discover -s "host" -p "test_*.py"
+& ".venv/Scripts/python.exe" -m pip install "pyinstaller==6.15.0"
+& ".venv/Scripts/python.exe" -m PyInstaller --onefile --windowed --name "DualQMI8658A-CRC-stop-fixed" --paths "." "host/minimal_crc_app.py"
 ```
 
 ## 固件兼容规则

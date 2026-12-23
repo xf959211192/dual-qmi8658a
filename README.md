@@ -1,82 +1,74 @@
-# 双 QMI8658A 传感器采集
+# 双 QMI8658A 六轴采集
 
-## 双路六轴采集 v1.2.0 预发行版
+用一块 **Seeed XIAO ESP32-S3** 读取两颗 QMI8658A。每颗传感器输出三轴加速度（g）、三轴角速度（°/s）和各自的板端时间戳。Windows 上位机可以选择 A 路、B 路或双路，查看读数、采集速率和 USB 缺包统计，并将数据保存为 CSV。
 
-Windows 上位机支持三轴加速度、三轴角速度、采样率选择、CSV 记录、停止采集和清空日志。板端 USB 数据包使用 CRC-32 和包序号。硬件验证状态、源代码入口、烧录步骤及固件兼容规则见[六轴采集说明](docs/SIX_AXIS.md)。
+**当前配套版本为 v1.2.1（预发行）。** 第一次使用请从 56.05 Hz、标准逐读开始。双路稳定性、停止版固件的中途停止和高频振动仍待实板验收。
 
-- [下载六轴上位机和完整固件](https://github.com/xf959211192/dual-qmi8658a/releases/tag/v1.2.0)
+## 1. 下载
 
-## 三轴加速度采集 v1.1.2
+推荐下载 [Windows + XIAO 完整包](https://github.com/xf959211192/dual-qmi8658a/releases/download/v1.2.1/DualQMI8658A-v1.2.1-Windows-XIAO.zip) 并解压。包内包含上位机、烧录镜像、编译产物、源码和本 README。也可从 [v1.2.1 预发行页](https://github.com/xf959211192/dual-qmi8658a/releases/tag/v1.2.1) 单独下载。
 
-同一块 XIAO ESP32S3 通过独立片选和 MISO 读取两颗 QMI8658A。v1.1.2 提供加速度固件和 Windows 上位机，分别显示每颗芯片的 XYZ 和最近 5 秒的曲线，可记录 CSV。两路均采用 ±4 g 量程，标称采样率 62.5 Hz。
+| 需要做什么 | 使用的文件 |
+| --- | --- |
+| 在 Windows x64 运行上位机 | [DualQMI8658A-CRC-stop-fixed.exe](https://github.com/xf959211192/dual-qmi8658a/releases/download/v1.2.1/DualQMI8658A-CRC-stop-fixed.exe)（完整包内位于 `Windows/`，双击运行，无需另装 Python） |
+| 给 XIAO 烧录 | [full-stop.bin](https://github.com/xf959211192/dual-qmi8658a/releases/download/v1.2.1/full-stop.bin)（完整包内位于 `flash/`，写入地址 `0x0`） |
+| 检查下载完整性 | [SHA256SUMS.txt](https://github.com/xf959211192/dual-qmi8658a/releases/download/v1.2.1/SHA256SUMS.txt) |
+| 从源码编译或二次开发 | 完整包内的 `firmware/`、`host/`、`measurements/` 和 `docs/` |
 
-- [下载 v1.1.2](https://github.com/xf959211192/dual-qmi8658a/releases/tag/v1.1.2)
-- [接线、加速度读取原理和烧录步骤](docs/ACCEL.md)
-- [加速度 Arduino 源码](firmware/DualQMI8658AAccel/DualQMI8658AAccel.ino)
-- 上位机源码入口为 [accel_app.py](host/accel_app.py)，运行方法见烧录文档。
+## 2. 接线
 
-## WHO_AM_I 通信稳定性实验
+准备 XIAO ESP32-S3、两块支持四线 SPI 的 QMI8658A 模块、跳线和一条支持数据传输的 USB-C 线。先断电接线，两个模块的 3.3 V 和 GND 分别并接开发板，SCK 与 MOSI 共用，CS 与 MISO 各自独立。以下 D 编号对应 XIAO 板上丝印。
 
-v1.0.0 读取两颗 QMI8658A 的 WHO_AM_I（寄存器 0x00）。返回 0x05 记为 PASS，其余值记为 FAIL。用于观察 SPI 通信稳定性。下面的说明对应 [v1.0.0 发行版](https://github.com/xf959211192/dual-qmi8658a/releases/tag/v1.0.0)。
-
-
-## v1.0.0 发行包
-
-- Windows x64 上位机 ZIP 解压后双击 `DualQMI8658A.exe`，无需单独安装 Python。
-- [固件源码和烧录说明](docs/FLASHING.md)包含从 Arduino IDE、PlatformIO 编译上传及写入完整镜像的步骤。
-- 发行包提供 SHA-256 校验文件。
-
-
-## 接线
-
-| 信号 | A 路 | B 路 |
+| 传感器引脚 | 传感器 A 接 XIAO | 传感器 B 接 XIAO |
 | --- | --- | --- |
-| CS（片选） | D0 / GPIO1 | D2 / GPIO3 |
-| MISO（SDO/SA0） | D1 / GPIO2 | D3 / GPIO4 |
-| SCK | D7 / GPIO44 | D7 / GPIO44 |
-| MOSI（SDA/SDI） | D10 / GPIO9 | D10 / GPIO9 |
-| 电源 | 3.3 V | 3.3 V |
-| 地 | GND | GND |
+| CS / CSB（片选） | D0 / GPIO1 | D2 / GPIO3 |
+| MISO / SDO（回传） | D1 / GPIO2 | D3 / GPIO4 |
+| SCK（时钟） | D7 / GPIO44 | D7 / GPIO44 |
+| MOSI / SDI（发送） | D10 / GPIO9 | D10 / GPIO9 |
+| VCC | 3.3 V | 3.3 V |
+| GND | GND | GND |
 
-使用 XIAO ESP32S3 的板上 D 序号接线。两路 MISO 和 CS 各自独立。使用支持四线 SPI 的模块，裸芯片外围电路以芯片数据手册为准。D2 对应 GPIO3，属于 ESP32-S3 启动配置引脚，外接模块如有强上拉或下拉，排查启动问题时应检查该负载。D7 用作 SPI 时钟，通过板载原生 USB CDC 通信。
+不同模块的丝印可能不同，请按模块资料确认 SPI 引脚。使用板载 USB 与电脑通信。 [Seeed XIAO ESP32-S3 官方资料](https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/)
 
-参考 [Seeed 开发板资料](https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/) 与 [QST QMI8658A 数据手册](https://www.qstcorp.com/upload/pdf/202512/13-52-25%20QMI8658A%20Datasheet%20Rev%20D.pdf)。
+## 3. 烧录开发板
 
-## 编译与烧录
+1. 关闭上位机、Arduino 串口监视器等会占用串口的程序。通过 USB-C 将 XIAO 连到 Windows，在设备管理器的「端口（COM 和 LPT）」中找到它的 COM 号。
+2. 安装 Windows 版 Python 3.10 或更新版本。在解压包根目录打开 PowerShell。下面使用独立 Python 环境安装烧录工具，并以 `COM5` 为示例，请替换为设备管理器中显示的端口。如果只下载了镜像，把命令中的 `flash/full-stop.bin` 改为实际文件路径。
 
-- Arduino IDE 安装 Espressif 的 esp32 开发板包，打开 `firmware/DualQMI8658A/DualQMI8658A.ino`，选择 **XIAO_ESP32S3**，确认 **USB CDC On Boot** 为 **Enabled**，选择 USB COM 端口后编译上传。
-- 也可以使用 PlatformIO 打开 `firmware/DualQMI8658A`。在该目录执行 `pio run` 编译，执行 `pio run -t upload` 上传。多端口时可以附加 `--upload-port COMx`。
-- 使用支持数据传输的 USB 线。烧录后 Windows 可能重新分配 COM 号。先关闭 Arduino 串口监视器，再打开上位机。
+   ```powershell
+   py -m venv ".venv"
+   & ".venv/Scripts/python.exe" -m pip install "esptool==4.5.1"
+   & ".venv/Scripts/python.exe" -m esptool --chip esp32s3 --port COM5 --baud 460800 write_flash 0x0 "flash/full-stop.bin"
+   ```
 
-## 安装与运行上位机
+3. 等待工具报告写入校验成功。如果一直显示 `Connecting`，按住 XIAO 的 **BOOT**，短按并松开 **RESET**，再松开 **BOOT**。此时重新确认 COM 号后重试。烧录成功后，松开 BOOT 并短按 RESET 正常启动。运行和烧录时的 COM 号可能不同。 [Seeed 下载模式操作](https://wiki.seeedstudio.com/xiao_esp32s3_microblocks/) · [Espressif esptool 4.x 烧录说明](https://docs.espressif.com/projects/esptool/en/release-v4/esp32s3/esptool/basic-commands.html)
 
-使用 Windows 版 Python 3.10 或更高版本，需要 Tcl/Tk（标准安装器默认包含）。在 PowerShell 执行：
+`flash/full-stop.bin` 是从 `0x0` 写入的完整镜像。`build/XIAO-ESP32S3/firmware.bin` 是应用分段，写入地址为 `0x10000`。如需验证完整镜像，运行 `Get-FileHash -Algorithm SHA256 -LiteralPath "flash/full-stop.bin"`，与 Release 校验文件中同名项比对。
 
-```powershell
-Set-Location "E:/project/DualQMI8658A/host"
-py -m venv ".venv"
-& ".venv/Scripts/python.exe" -m pip install -r "requirements.txt"
-& ".venv/Scripts/python.exe" -B "app.py"
-```
+## 4. 开始采集
 
-以后可双击 `host/start.cmd`。刷新并选择 COM，点击连接后自动开始监视。停止监视会冻结界面和读数日志，开发板继续测试。开始监视后显示新到达的读数。累计成功率使用板端自开机以来的计数，重连后继续显示该会话的计数。拔线后重新插入，刷新 COM 列表并重新连接。日志显示电脑本地时间，保留最近 2000 条。
+1. 双击 `Windows/DualQMI8658A-CRC-stop-fixed.exe`，点击「刷新」，选实际 COM 号并点击「连接」。日志应出现 `#READY minimal-test 4`，新版固件会报告采样率档位。
+2. 选择「双路 A+B」「56.05 Hz」「标准逐读」。需要保存时先点「选择 CSV」，选一个新文件名。然后点「开始采集」。
+3. 检查 A、B 是否都显示初始化成功和 ID `05`，以及两路实收组数是否都在增加。每组是一个传感器的六轴数据。CSV 包含传感器、板端微秒时间、芯片计数、USB 包序号、物理量和原始整数。
+4. 点击「停止采集」，等按钮恢复为「开始采集」后，可以保持串口连接直接再开始。新版固件收到中途停止请求时会报告 `#STOP requested=1` 和 `#DONE`。旧固件会等待本轮约 12 秒自然结束。
+5. 「清空日志」清掉串口日志，保留本轮统计。「清除 CSV」取消当前选定的保存路径。已保存的 CSV 可从其原路径打开。
 
-每轮先在 Mode 3 对 A、B 各读 20 次，再在 Mode 0 各读 20 次，随后暂停 1 秒。每组读数间隔约 15 毫秒，加上读寄存器和输出的耗时。每颗传感器每轮共 40 次。PASS 表示该次读到了期望字节。
+采样率下拉框显示芯片标称值，每路「组/秒」显示实际收数。USB 包用 CRC-32 检查完整性，用包序号统计缺包。芯片缺口反映板端读取到的芯片计数跳变，SPI 读数没有 CRC。
 
-## 串口协议 QMI1
+## 5. 常见问题
 
-115200、8N1，无硬件流控。开发板单向发送 ASCII，使用 LF 结尾，上位机也接受 CRLF。每次 A/B 配对读取发送一行，格式如下。
+| 表现 | 检查方法 |
+| --- | --- |
+| 找不到 COM | 换用可传数据的 USB 线。在设备管理器观察插拔时出现的端口，再到软件点「刷新」。 |
+| 串口被占用 | 关闭其他采集窗口、串口监视器和烧录工具，再连接。 |
+| 已连接但 A 或 B 无数据，ID 显示 00、02、3E 或 FF | 正常 ID 为 05。记录日志中的 `#INIT`。断电后检查该路片选、MISO、供电和地，再用「标准逐读」单独测试该路。 |
+| CRC 错误或 USB 序号缺口增加 | 先切回 56.05 Hz，区分 USB 包统计和芯片缺口，再复测连接。 |
+| 标称频率高，实收速率低 | 以两路实收速率、芯片缺口和 USB 缺包判断该档是否可用。要验证 500 Hz，请用已知频率的振动源实测频率和幅值。 |
 
-```text
-$QMI1,boot,round,mode,index,idA,idB,modeA,modeB,roundA,roundB,total,passA,passB*CRC
-```
+## 源码、编译产物和历史版本
 
-- `boot` 是每次启动生成的 8 位大写十六进制会话号。两个 ID 均为 2 位大写十六进制。其他字段为无符号十进制。
-- `round` 从 1 开始。`mode` 按 3、0 顺序运行。`index` 在每种模式中从 1 到 20。
-- `modeA/modeB` 为当前模式成功次数，`roundA/roundB` 为本轮累计成功次数。`total` 为每颗传感器的开机累计尝试数，`passA/passB` 为开机累计成功数。每个计数都包含当前帧对应的读数。
-- `CRC` 为 4 位大写十六进制的 CRC-16/IBM-3740（也称 CRC-16/CCITT-FALSE）。计算范围为 `QMI1` 到最后一个数字，初值 0xFFFF，多项式 0x1021，无反射，末尾异或 0。标准向量 `123456789` 的校验值为 `29B1`。
-- 上位机校验版本、格式、长度、CRC 和字段范围，丢弃超长、损坏、重复或逆序帧。跳号后的有效帧可直接恢复板端计数。超过 4 秒没有有效帧时标注读数过期。
-
-## 验证
-
-可在 `host` 目录执行 `py -B -m unittest -v` 验证协议。实机验收时观察第 20 次 Mode 3 后进入 Mode 0，第 20 次 Mode 0 后本轮分母为 40，下一轮约 1 秒后开始。确认两路 ID、PASS/FAIL 和计数与接线一致，并测试拔插 USB 后的状态提示和恢复。
+- [Arduino 固件](firmware/DualQMI8658AMinimalSlowProbe/DualQMI8658AMinimalSlowProbe.ino) · [PlatformIO 配置](firmware/DualQMI8658AMinimalSlowProbe/platformio.ini)
+- [Windows 上位机源码](host/minimal_crc_app.py) · [串口包解析与命令行采集源码](measurements/capture_split.py)
+- [编译命令、固件兼容规则和实测记录](docs/SIX_AXIS.md)
+- 完整包中的 `build/XIAO-ESP32S3/` 提供 `bootloader.bin`、`partitions.bin`、`boot_app0.bin`、`firmware.bin`、`firmware.elf` 和 `firmware.map`，供分段烧录或调试。日常烧录用 `flash/full-stop.bin`。
+- 历史用途可下载 [v1.1.2 三轴加速度采集](https://github.com/xf959211192/dual-qmi8658a/releases/tag/v1.1.2) 或 [v1.0.0 WHO_AM_I 通信稳定性实验](https://github.com/xf959211192/dual-qmi8658a/releases/tag/v1.0.0)。
